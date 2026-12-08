@@ -1,0 +1,10 @@
+node_modules
+.next
+dist
+coverage
+package-lock.json
+backend/drizzle
+backend/storage
+backend/storage-test
+frontend/src/components/ui
+*.md
