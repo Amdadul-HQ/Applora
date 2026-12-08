@@ -20,14 +20,25 @@ const blank = () => ({
 });
 
 /** For a job found outside Applora (a referral, LinkedIn, a career fair), so every application is tracked in one place. */
-export function AddApplicationModal({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => void }) {
+export function AddApplicationModal({
+  open,
+  onClose,
+  onAdded,
+  initialStage,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onAdded: () => void;
+  /** The stage to start on, when adding from a board column. */
+  initialStage?: Stage;
+}) {
   const toast = useToast();
   const router = useRouter();
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (open) setForm(blank());
-  }, [open]);
+    if (open) setForm({ ...blank(), ...(initialStage ? { stage: initialStage } : {}) });
+  }, [open, initialStage]);
   const set = (k: keyof ReturnType<typeof blank>) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   async function submit(e: React.FormEvent) {
