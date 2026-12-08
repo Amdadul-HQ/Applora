@@ -5,7 +5,7 @@ import { looksLikeHiringPost, simpleParsePost } from "../../lib/postParse.js";
 import { parseSalary } from "../../lib/salary.js";
 import { extractApplyEmail, tokenize, truncate } from "../../lib/text.js";
 import { countryName, titleMatches } from "./free.js";
-import { parseRelativeDate, type FoundJob, type JobProvider, type SearchQuery } from "./types.js";
+import { parseRelativeDate, type FoundJob, type JobProvider, type SearchContext, type SearchQuery } from "./types.js";
 
 /** One Google result. Serper and SerpApi both use these field names. */
 export type OrganicResult = {
@@ -207,25 +207,45 @@ export function toFoundJob(r: OrganicResult, q: SearchQuery): FoundJob | null {
 }
 
 /** Serper.dev: Google web results as JSON, 1 credit per search. */
-async function serperSearch(apiKey: string, query: string, q: SearchQuery): Promise<OrganicResult[]> {
+async function serperSearch(apiKey: string, query: string, country: string, recent: boolean): Promise<OrganicResult[]> {
   const data = await fetchJson<{ organic?: OrganicResult[]; message?: string }>("https://google.serper.dev/search", {
     method: "POST",
     headers: { "X-API-KEY": apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify({ q: query, gl: q.country.toLowerCase(), hl: "en", tbs: "qdr:m" }),
+    body: JSON.stringify({ q: query, gl: country.toLowerCase(), hl: "en", ...(recent ? { tbs: "qdr:m" } : {}) }),
   });
   if (!data.organic && data.message) throw new Error(`Serper: ${data.message}`);
   return data.organic ?? [];
 }
 
 /** SerpApi's Google engine, used when Serper isn't set up. */
-async function serpApiSearch(apiKey: string, query: string, q: SearchQuery): Promise<OrganicResult[]> {
-  const params = new URLSearchParams({ engine: "google", q: query, hl: "en", gl: q.country.toLowerCase(), tbs: "qdr:m", api_key: apiKey });
+async function serpApiSearch(apiKey: string, query: string, country: string, recent: boolean): Promise<OrganicResult[]> {
+  const params = new URLSearchParams({ engine: "google", q: query, hl: "en", gl: country.toLowerCase(), api_key: apiKey });
+  if (recent) params.set("tbs", "qdr:m");
   const data = await fetchJson<{ organic_results?: OrganicResult[]; error?: string }>(`https://serpapi.com/search.json?${params}`);
   if (data.error && !data.organic_results) {
     if (/hasn't returned any results/i.test(data.error)) return [];
     throw new Error(`SerpApi: ${data.error}`);
   }
   return data.organic_results ?? [];
+}
+
+/** Which Google search key a user's searches run on: Applora's Serper key first, else SerpApi (theirs or the platform's). */
+export function googleSearchKey(ctx: SearchContext): { kind: "serper" | "serpapi"; apiKey: string; own: boolean } | null {
+  if (config.SERPER_API_KEY) return { kind: "serper", apiKey: config.SERPER_API_KEY, own: false };
+  const serp = ctx.keys.serpapi;
+  return serp ? { kind: "serpapi", apiKey: serp.apiKey, own: serp.source === "own" } : null;
+}
+
+/** One Google web search. `recent` keeps it to the last month, for hiring posts. */
+export function googleSearch(
+  key: NonNullable<ReturnType<typeof googleSearchKey>>,
+  query: string,
+  country: string,
+  opts: { recent?: boolean } = {},
+): Promise<OrganicResult[]> {
+  return key.kind === "serper"
+    ? serperSearch(key.apiKey, query, country, opts.recent ?? false)
+    : serpApiSearch(key.apiKey, query, country, opts.recent ?? false);
 }
 
 /**
@@ -239,12 +259,9 @@ export const googleWebProvider: JobProvider = {
   keyProvider: config.SERPER_API_KEY ? undefined : "serpapi",
   enabled: (ctx) => Boolean(config.SERPER_API_KEY || ctx.keys.serpapi),
   async search(q, ctx) {
-    const serper = config.SERPER_API_KEY;
-    const serpApiKey = ctx.keys.serpapi?.apiKey;
-    if (!serper && !serpApiKey) return [];
-    const results = await Promise.all(
-      googleQueries(q).map((query) => (serper ? serperSearch(serper, query, q) : serpApiSearch(serpApiKey!, query, q))),
-    );
+    const key = googleSearchKey(ctx);
+    if (!key) return [];
+    const results = await Promise.all(googleQueries(q).map((query) => googleSearch(key, query, q.country, { recent: true })));
     const seen = new Set<string>();
     const found: FoundJob[] = [];
     for (const r of results.flat()) {

@@ -47,6 +47,12 @@ export const SOURCE_LABEL: Record<string, string> = {
   google_web: "Google Search",
 };
 
+export const EMAIL_KIND_LABEL: Record<"recruiter" | "company" | "person", string> = {
+  recruiter: "Recruiter",
+  company: "Company",
+  person: "Person at company",
+};
+
 export const PROVIDER_LABEL: Record<string, string> = { gmail: "Gmail", outlook: "Outlook", smtp: "SMTP" };
 
 export function scoreTone(score: number) {

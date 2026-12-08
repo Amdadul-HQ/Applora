@@ -1,18 +1,19 @@
 "use client";
 
-import { ArrowLeft, Bookmark, BookmarkCheck, CheckCircle2, ExternalLink, EyeOff, Mail, MapPin, Send } from "lucide-react";
+import { ArrowLeft, Bookmark, BookmarkCheck, CheckCircle2, ExternalLink, EyeOff, MapPin, Send } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
 import { ApplicationEditor } from "@/components/ApplicationEditor";
 import { DeadlineBadge, SalaryChip } from "@/components/JobCard";
+import { RecipientPicker, useJobEmails } from "@/components/RecipientPicker";
 import { ResearchPanel } from "@/components/ResearchPanel";
 import { ScoreRing } from "@/components/ScoreRing";
 import { useConfirm } from "@/components/confirm";
 import { useToast } from "@/components/Toast";
 import { Button as ShadButton } from "@/components/ui/button";
-import { Badge, Button, Card, Field, Input, LoadError, Modal, Skeleton } from "@/components/kit";
+import { Badge, Button, Card, LoadError, Skeleton } from "@/components/kit";
 import { api, ApiError, errorMessage, fetcher } from "@/lib/api";
 import { deadlineInfo, DELIVERY_LABEL, DELIVERY_TONE, scoreTone, SOURCE_LABEL, STAGE_LABEL, STAGE_TONE, timeAgo } from "@/lib/format";
 import type { Application, JobDetail } from "@/lib/types";
@@ -27,8 +28,9 @@ export default function JobDetailPage() {
   });
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<Application | null>(null);
-  const [askEmail, setAskEmail] = useState(false);
+  // Who the application goes to: the recruiter by default, else the company, or an address the user picks.
   const [toEmail, setToEmail] = useState("");
+  const { data: emails } = useJobEmails(id);
   const [busy, setBusy] = useState(false);
 
   if (error instanceof ApiError && error.status === 404) {
@@ -40,12 +42,11 @@ export default function JobDetailPage() {
   const tone = scoreTone(data.matchScore);
   const deadline = deadlineInfo(j.deadline);
 
-  async function createDraft(email?: string) {
+  async function createDraft(email: string) {
     setBusy(true);
     try {
-      const res = await api<{ application: Application }>("/applications", { body: { userJobId: id, toEmail: email ?? null } });
+      const res = await api<{ application: Application }>("/applications", { body: { userJobId: id, toEmail: email } });
       setDraft(res.application);
-      setAskEmail(false);
       setEditorOpen(true);
       await mutate();
     } catch (err) {
@@ -212,19 +213,14 @@ export default function JobDetailPage() {
               </>
             ) : (
               <>
-                {j.applyEmail ? (
-                  <p className="flex items-center gap-1.5 text-sm text-good">
-                    <Mail className="size-4" /> {j.applyEmail}
-                  </p>
-                ) : (
-                  <p className="text-sm text-muted-foreground">This posting has no application email.</p>
-                )}
+                <RecipientPicker userJobId={id} value={toEmail} onChange={setToEmail} />
                 <Button
                   className="w-full"
                   variant="primary"
                   icon={<Send className="size-4" />}
                   loading={busy}
-                  onClick={() => (j.applyEmail ? createDraft() : setAskEmail(true))}
+                  disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)}
+                  onClick={() => createDraft(toEmail)}
                 >
                   Apply by email
                 </Button>
@@ -251,42 +247,13 @@ export default function JobDetailPage() {
         </aside>
       </div>
 
-      <Modal
-        open={askEmail}
-        onClose={() => setAskEmail(false)}
-        title="Who should receive it?"
-        description="This posting doesn't list an email. If you know the recruiter's address, add it here."
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setAskEmail(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" loading={busy} disabled={!toEmail.includes("@")} onClick={() => createDraft(toEmail)}>
-              Write draft
-            </Button>
-          </>
-        }
-      >
-        <Field label="Recipient email">
-          {(fid) => (
-            <Input
-              id={fid}
-              type="email"
-              value={toEmail}
-              onChange={(e) => setToEmail(e.target.value)}
-              placeholder="recruiter@company.com"
-              autoFocus
-            />
-          )}
-        </Field>
-      </Modal>
-
       <ApplicationEditor
         application={draft}
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         onChanged={() => mutate()}
         jobLabel={`${j.title} at ${j.company}`}
+        emailOptions={emails?.candidates}
       />
     </div>
   );

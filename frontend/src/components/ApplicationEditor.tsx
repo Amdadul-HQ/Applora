@@ -4,8 +4,8 @@ import { Paperclip, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { api, errorMessage, fetcher } from "@/lib/api";
-import type { Application, Connections, Resume } from "@/lib/types";
-import { PROVIDER_LABEL } from "@/lib/format";
+import type { Application, Connections, EmailCandidate, Resume } from "@/lib/types";
+import { EMAIL_KIND_LABEL as KIND_LABEL, PROVIDER_LABEL } from "@/lib/format";
 import { useToast } from "./Toast";
 import { Button, Field, Input, Modal, Select, Textarea } from "./kit";
 
@@ -16,11 +16,14 @@ export function ApplicationEditor({
   onClose,
   onChanged,
   jobLabel,
+  emailOptions,
 }: {
   application: Application | null;
   open: boolean;
   onClose: () => void;
   onChanged: () => void;
+  /** Addresses found for this job, offered as one-click choices for the recipient. */
+  emailOptions?: EmailCandidate[];
   jobLabel?: string;
 }) {
   const toast = useToast();
@@ -118,7 +121,28 @@ export function ApplicationEditor({
       )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="To">
-          {(id) => <Input id={id} type="email" value={form.toEmail} onChange={set("toEmail")} disabled={!editable} />}
+          {(id) => (
+            <div className="space-y-1.5">
+              <Input id={id} type="email" value={form.toEmail} onChange={set("toEmail")} disabled={!editable} />
+              {editable && emailOptions && emailOptions.some((o) => o.email !== form.toEmail) && (
+                <div className="flex flex-wrap gap-1.5">
+                  {emailOptions
+                    .filter((o) => o.email !== form.toEmail)
+                    .map((o) => (
+                      <button
+                        key={o.email}
+                        type="button"
+                        onClick={() => setForm((f) => ({ ...f, toEmail: o.email }))}
+                        className="rounded-full border border-line px-2.5 py-0.5 text-xs text-ink-2 hover:border-ink hover:text-ink"
+                        title={`${KIND_LABEL[o.kind]}${o.source === "guess" ? " (guessed, not confirmed)" : ""}`}
+                      >
+                        {KIND_LABEL[o.kind]}: {o.email}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
         </Field>
         <Field label="Send from">
           {(id) => (

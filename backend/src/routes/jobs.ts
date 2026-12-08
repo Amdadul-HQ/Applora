@@ -5,7 +5,7 @@ import { db } from "../db/index.js";
 import { applications, companyResearch, jobRoles, jobs, userJobs } from "../db/schema.js";
 import { requireAuth } from "../lib/auth.js";
 import { sha256 } from "../lib/crypto.js";
-import { badRequest, notFound } from "../lib/errors.js";
+import { badRequest, notConfigured, notFound } from "../lib/errors.js";
 import { MONTH_FIRST_COUNTRIES, extractDeadline } from "../lib/deadline.js";
 import { parseSalary } from "../lib/salary.js";
 import { researchKey } from "../services/research.js";
@@ -14,7 +14,8 @@ import { simpleParsePost } from "../lib/postParse.js";
 import { parse } from "../lib/validate.js";
 import { AiKeyError, parseJobPost } from "../services/ai.js";
 import { resolveAccess } from "../services/userKeys.js";
-import { storeAndScore } from "../services/search/index.js";
+import { searchContextFor, storeAndScore } from "../services/search/index.js";
+import { knownEmails, searchEmails } from "../services/emailFinder.js";
 import { jobSummary, userJobRow } from "./serialize.js";
 
 const ListQuery = z.object({
@@ -134,6 +135,35 @@ export const jobRoutes: FastifyPluginAsync = async (app) => {
       application: application ?? null,
       research: research ?? null,
     };
+  });
+
+  /** The user's job with its role's country, for the email finder. */
+  const jobForEmails = async (userId: string, userJobId: string) => {
+    const [row] = await db
+      .select({ job: jobs, country: jobRoles.country })
+      .from(userJobs)
+      .innerJoin(jobs, eq(jobs.id, userJobs.jobId))
+      .leftJoin(jobRoles, eq(jobRoles.id, userJobs.roleId))
+      .where(and(eq(userJobs.id, userJobId), eq(userJobs.userId, userId)));
+    if (!row) throw notFound("Job");
+    return row;
+  };
+
+  /** Where an application could go: addresses from the post, saved contacts and earlier searches. Spends nothing. */
+  app.get<{ Params: { id: string } }>("/api/jobs/:id/emails", async (req) => {
+    const row = await jobForEmails(req.user!.id, req.params.id);
+    return knownEmails(req.user!.id, row.job, await searchContextFor(req.user!));
+  });
+
+  /** Searches Google for the recruiter's or company's address (1–2 searches), then returns every address found. */
+  app.post<{ Params: { id: string } }>("/api/jobs/:id/emails/search", async (req) => {
+    const row = await jobForEmails(req.user!.id, req.params.id);
+    const ctx = await searchContextFor(req.user!);
+    const known = await knownEmails(req.user!.id, row.job, ctx);
+    if (!known.canSearch) {
+      throw notConfigured("Finding emails needs a Google search key (Serper or SerpApi) and a company name or website to search for.");
+    }
+    return searchEmails(req.user!.id, row.job, ctx, row.country ?? "us");
   });
 
   app.patch<{ Params: { id: string } }>("/api/jobs/:id", async (req) => {

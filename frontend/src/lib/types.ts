@@ -405,3 +405,23 @@ export type Billing = {
   hasBillingAccount: boolean;
   user: Me["user"];
 };
+
+export type EmailKind = "recruiter" | "company" | "person";
+export type EmailSource = "post" | "contacts" | "google" | "guess";
+
+export type EmailCandidate = {
+  email: string;
+  kind: EmailKind;
+  source: EmailSource;
+  name: string | null;
+  note: string | null;
+  url: string | null;
+};
+
+export type EmailFinderResult = {
+  candidates: EmailCandidate[];
+  recommended: string | null;
+  domain: string | null;
+  searchedAt: string | null;
+  canSearch: boolean;
+};
