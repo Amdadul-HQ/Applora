@@ -1,10 +1,11 @@
 "use client";
 
 import clsx from "clsx";
-import { Activity, AlertTriangle, Gauge, RotateCw, Search, ShieldCheck, Trash2, Users } from "lucide-react";
+import { Activity, AlertTriangle, CreditCard, Gauge, RotateCw, Search, ShieldCheck, Trash2, Users } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import useSWR from "swr";
+import { PaymentsTab } from "@/components/admin/PaymentsTab";
 import { useConfirm } from "@/components/confirm";
 import { useToast } from "@/components/Toast";
 import { Badge, Button, Card, Empty, Input, LoadError, Modal, PageHeader, Select, Skeleton } from "@/components/kit";
@@ -87,6 +88,7 @@ const TABS = [
   { id: "users", label: "Users", icon: Users },
   { id: "errors", label: "Errors", icon: AlertTriangle },
   { id: "usage", label: "Usage", icon: Activity },
+  { id: "payments", label: "Payments", icon: CreditCard },
   { id: "activity", label: "Activity", icon: ShieldCheck },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -123,6 +125,7 @@ function AdminInner() {
       {tab === "users" && <UsersTab />}
       {tab === "errors" && <ErrorsTab />}
       {tab === "usage" && <UsageTab />}
+      {tab === "payments" && <PaymentsTab />}
       {tab === "activity" && <ActivityTab />}
     </div>
   );

@@ -1,3 +1,4 @@
+import { expireSslPlans } from "./sslcommerz.js";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Logger } from "pino";
 import { config, features } from "../config.js";
@@ -137,6 +138,13 @@ export async function runSchedulerTick(log: Pick<Logger, "info" | "warn">) {
     return null;
   });
   if (retention) log.info(retention, "retention cleanup");
+
+  // Pro bought through SSLCommerz is paid time, not a subscription: move users back to Free when it runs out.
+  const expiredPlans = await expireSslPlans().catch((err) => {
+    log.warn({ err: err instanceof Error ? err.message : String(err) }, "ending expired SSLCommerz plans failed");
+    return 0;
+  });
+  if (expiredPlans) log.info({ expiredPlans }, "SSLCommerz Pro time ended");
 
   // Repair sends and research runs left behind by a crash or a lost queue job.
   const swept = { ...(await sweepStuckApplications()), research: (await sweepStuckResearch()).failed };

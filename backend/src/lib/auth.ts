@@ -54,7 +54,15 @@ export async function destroySession(req: FastifyRequest, reply: FastifyReply) {
 
 /** Methods that change state must carry this header. Browsers can't add it cross-site without a CORS preflight. */
 export const CSRF_HEADER = "x-requested-with";
-const CSRF_EXEMPT = new Set(["/api/billing/webhook", "/api/inbound/email"]);
+// Gateways post here from their own servers or the customer's browser. Each result is checked with the gateway itself.
+const CSRF_EXEMPT = new Set([
+  "/api/billing/webhook",
+  "/api/inbound/email",
+  "/api/billing/sslcommerz/success",
+  "/api/billing/sslcommerz/fail",
+  "/api/billing/sslcommerz/cancel",
+  "/api/billing/sslcommerz/ipn",
+]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

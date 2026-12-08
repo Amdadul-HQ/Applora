@@ -1,23 +1,30 @@
 import { eq } from "drizzle-orm";
 import Stripe from "stripe";
-import { config, features } from "../config.js";
+import { paymentConfig, type StripeConfig } from "./paymentSettings.js";
 import { db } from "../db/index.js";
 import { users, type User } from "../db/schema.js";
 import { appUrl } from "../lib/auth.js";
 import { badRequest, notConfigured } from "../lib/errors.js";
 
-let stripe: Stripe | null = null;
-export function stripeClient(): Stripe {
-  if (!features.stripe) throw notConfigured("Billing isn't set up. Add STRIPE_SECRET_KEY and STRIPE_PRO_PRICE_ID to backend/.env.");
-  stripe ??= new Stripe(config.STRIPE_SECRET_KEY!);
-  return stripe;
+/** One client per secret key, so a key changed on the admin page is used from the next request. */
+const clients = new Map<string, Stripe>();
+export const stripeFor = (secretKey: string) => {
+  let c = clients.get(secretKey);
+  if (!c) clients.set(secretKey, (c = new Stripe(secretKey)));
+  return c;
+};
+
+async function stripeSetup(): Promise<{ stripe: Stripe; cfg: StripeConfig }> {
+  const cfg = (await paymentConfig()).stripe;
+  if (!cfg) throw notConfigured("Card payments through Stripe aren't set up. An admin can add Stripe on the Admin page, under Payments.");
+  return { stripe: stripeFor(cfg.secretKey), cfg };
 }
 
 export async function createCheckout(user: User): Promise<string> {
-  const s = stripeClient();
+  const { stripe: s, cfg } = await stripeSetup();
   const session = await s.checkout.sessions.create({
     mode: "subscription",
-    line_items: [{ price: config.STRIPE_PRO_PRICE_ID!, quantity: 1 }],
+    line_items: [{ price: cfg.priceId, quantity: 1 }],
     success_url: appUrl("/billing?upgraded=1"),
     cancel_url: appUrl("/billing"),
     client_reference_id: user.id,
@@ -31,7 +38,8 @@ export async function createCheckout(user: User): Promise<string> {
 
 export async function createPortal(user: User): Promise<string> {
   if (!user.stripeCustomerId) throw badRequest("You don't have a billing account yet.");
-  const session = await stripeClient().billingPortal.sessions.create({
+  const { stripe } = await stripeSetup();
+  const session = await stripe.billingPortal.sessions.create({
     customer: user.stripeCustomerId,
     return_url: appUrl("/billing"),
   });
@@ -54,6 +62,7 @@ async function applySubscription(sub: Stripe.Subscription) {
     .update(users)
     .set({
       plan: active ? "pro" : "free",
+      billingProvider: active ? "stripe" : null,
       stripeCustomerId: customerId,
       stripeSubscriptionId: active ? sub.id : null,
       planRenewsAt: active ? periodEnd(sub) : null,
@@ -62,12 +71,12 @@ async function applySubscription(sub: Stripe.Subscription) {
 }
 
 export async function handleWebhook(rawBody: Buffer, signature: string | undefined) {
-  if (!config.STRIPE_WEBHOOK_SECRET) throw notConfigured("STRIPE_WEBHOOK_SECRET is not set.");
+  const { stripe: s, cfg } = await stripeSetup();
+  if (!cfg.webhookSecret) throw notConfigured("The Stripe webhook secret isn't set. Add it on the Admin page, under Payments.");
   if (!signature) throw badRequest("Missing Stripe signature.");
-  const s = stripeClient();
   let event: Stripe.Event;
   try {
-    event = s.webhooks.constructEvent(rawBody, signature, config.STRIPE_WEBHOOK_SECRET);
+    event = s.webhooks.constructEvent(rawBody, signature, cfg.webhookSecret);
   } catch {
     throw badRequest("Invalid Stripe signature.");
   }

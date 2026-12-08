@@ -29,12 +29,15 @@ function BillingInner() {
 
   useEffect(() => {
     if (params.get("upgraded")) {
-      toast("good", "Welcome to Pro.");
+      toast("good", "Payment received. You're on Pro.");
       void global("/me");
     }
+    const payment = params.get("payment");
+    if (payment === "failed") toast("bad", "The payment didn't go through, so nothing was charged. Try again, or use another method.");
+    if (payment === "cancelled") toast("info", "Payment cancelled. You're still on your current plan.");
   }, [params, toast, global]);
 
-  async function go(kind: "checkout" | "portal" | "downgrade") {
+  async function go(kind: "checkout" | "sslcommerz" | "portal" | "downgrade") {
     setBusy(kind);
     try {
       if (kind === "downgrade") {
@@ -42,7 +45,9 @@ function BillingInner() {
         toast("info", "Switched to Free. Auto-apply rules were paused.");
         await Promise.all([mutate(), global("/me")]);
       } else {
-        const res = await api<{ url: string }>(`/billing/${kind}`, { method: "POST" });
+        const res = await api<{ url: string }>(kind === "sslcommerz" ? "/billing/sslcommerz/checkout" : `/billing/${kind}`, {
+          method: "POST",
+        });
         window.location.href = res.url;
       }
     } catch (err) {
@@ -55,6 +60,9 @@ function BillingInner() {
   if (!data && error) return <LoadError error={error} onRetry={() => mutate()} />;
   if (!data) return <Skeleton className="h-96" />;
   const isPro = data.plan === "pro";
+  const ssl = data.sslcommerz;
+  const bdt = (n: number) => `৳${n.toLocaleString("en-IN")}`;
+  const noGateway = !data.devMode && !data.stripeEnabled && !ssl;
 
   return (
     <div>
@@ -75,7 +83,7 @@ function BillingInner() {
       {data.devMode && (
         <div className="mb-5">
           <Callout tone="warn">
-            Stripe isn&apos;t configured, so this server is in billing test mode. Upgrading switches your plan instantly without payment.
+            No payment gateway is on, so this server is in billing test mode: upgrading switches your plan instantly without payment. An admin can turn on Stripe or SSLCommerz on the Admin page, under Payments.
           </Callout>
         </div>
       )}
@@ -87,7 +95,11 @@ function BillingInner() {
             <Badge tone={isPro ? "signal" : "neutral"}>{data.plans[data.plan].name}</Badge>
           </div>
           {isPro && data.user.planRenewsAt && (
-            <p className="mt-1 text-sm text-muted-foreground">Renews on {formatDate(data.user.planRenewsAt)}</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {data.billingProvider === "sslcommerz"
+                ? `Pro until ${formatDate(data.user.planRenewsAt)}. Paid through SSLCommerz, so it doesn't renew on its own.`
+                : `Renews on ${formatDate(data.user.planRenewsAt)}`}
+            </p>
           )}
           <div className="mt-6 space-y-4">
             <Meter label="Job roles" value={data.usage.roles} max={data.limits.roles} />
@@ -98,7 +110,12 @@ function BillingInner() {
             )}
           </div>
           <div className="mt-6 flex flex-wrap gap-2">
-            {isPro && data.hasBillingAccount && (
+            {isPro && data.billingProvider === "sslcommerz" && ssl && (
+              <Button variant="primary" loading={busy === "sslcommerz"} onClick={() => go("sslcommerz")}>
+                Add {ssl.days} more days for {bdt(ssl.priceBdt)}
+              </Button>
+            )}
+            {isPro && data.hasBillingAccount && data.billingProvider !== "sslcommerz" && (
               <Button icon={<CreditCard className="size-4" />} loading={busy === "portal"} onClick={() => go("portal")}>
                 Manage billing
               </Button>
@@ -141,9 +158,30 @@ function BillingInner() {
                       Your plan
                     </Button>
                   ) : id === "pro" ? (
-                    <Button className="w-full" variant="primary" loading={busy === "checkout"} onClick={() => go("checkout")}>
-                      Upgrade to Pro
-                    </Button>
+                    <div className="space-y-2">
+                      {(data.devMode || data.stripeEnabled) && (
+                        <Button
+                          className="w-full"
+                          variant="primary"
+                          icon={<CreditCard className="size-4" />}
+                          loading={busy === "checkout"}
+                          onClick={() => go("checkout")}
+                        >
+                          {data.devMode ? "Upgrade to Pro" : "Pay by card, " + "$" + p.priceMonthly + " a month"}
+                        </Button>
+                      )}
+                      {ssl && (
+                        <Button
+                          className={`w-full ${data.stripeEnabled ? "border-white/25 bg-transparent text-white hover:bg-white/10" : ""}`}
+                          variant={data.stripeEnabled ? "secondary" : "primary"}
+                          loading={busy === "sslcommerz"}
+                          onClick={() => go("sslcommerz")}
+                        >
+                          bKash, Nagad or card, {bdt(ssl.priceBdt)} for {ssl.days} days
+                        </Button>
+                      )}
+                      {noGateway && <p className="text-center text-[13px] opacity-70">Payments aren&apos;t set up on this server yet.</p>}
+                    </div>
                   ) : null}
                 </div>
               </Card>

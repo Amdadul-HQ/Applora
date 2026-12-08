@@ -5,7 +5,8 @@ import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { LogController, type FastifyError } from "fastify";
 import { z, ZodError } from "zod";
-import { billingDevMode, config, features, isProd } from "./config.js";
+import { config, features, isProd } from "./config.js";
+import { billingDevMode, paymentConfig } from "./services/paymentSettings.js";
 import { pool } from "./db/index.js";
 import { registerAuth } from "./lib/auth.js";
 import { captureError } from "./lib/errorLog.js";
@@ -134,10 +135,13 @@ export async function buildApp() {
     return { ok: true };
   });
 
-  app.get("/api/meta", async () => ({
-    features: { ...features, billingDevMode },
-    plans: PLANS,
-  }));
+  app.get("/api/meta", async () => {
+    const gateways = await paymentConfig();
+    return {
+      features: { ...features, stripe: Boolean(gateways.stripe), sslcommerz: Boolean(gateways.sslcommerz), billingDevMode: await billingDevMode() },
+      plans: PLANS,
+    };
+  });
 
   await app.register(authRoutes);
   await app.register(dashboardRoutes);

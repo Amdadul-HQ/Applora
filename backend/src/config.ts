@@ -141,4 +141,3 @@ export const features = {
 };
 
 /** Without Stripe keys in local development, upgrading switches the plan instantly so the flow can be tried. */
-export const billingDevMode = !features.stripe && devMode;

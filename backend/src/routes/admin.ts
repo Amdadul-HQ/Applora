@@ -9,6 +9,11 @@ import { badRequest, notFound } from "../lib/errors.js";
 import { parse } from "../lib/validate.js";
 import { autoApplyQueue, facebookQueue, inboxQueue, mailQueue, researchQueue, schedulerQueue, searchQueue } from "../queues.js";
 import { platformCallsLeft } from "../services/spend.js";
+import { stripeFor } from "../services/billing.js";
+import { adminPaymentSettings, PAYMENT_PROVIDERS, savedPaymentSettings, savePaymentSettings, type PaymentProvider } from "../services/paymentSettings.js";
+import { testSslCommerz } from "../services/sslcommerz.js";
+import { appUrl } from "../lib/auth.js";
+import { AppError } from "../lib/errors.js";
 
 const QUEUES: Record<string, Queue> = {
   search: searchQueue,
@@ -247,6 +252,58 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
         .limit(20),
     ]);
     return { daily, top };
+  });
+
+  const providerOf = (p: string): PaymentProvider => {
+    if (!PAYMENT_PROVIDERS.includes(p as PaymentProvider)) throw notFound("Payment provider");
+    return p as PaymentProvider;
+  };
+
+  /** Payment gateways: settings (secrets as hints only) and the addresses to paste into each gateway's dashboard. */
+  app.get("/api/admin/payments", async () => ({
+    providers: await adminPaymentSettings(),
+    urls: {
+      stripeWebhook: appUrl("/api/billing/webhook"),
+      sslcommerzIpn: appUrl("/api/billing/sslcommerz/ipn"),
+    },
+  }));
+
+  app.put<{ Params: { provider: string } }>("/api/admin/payments/:provider", async (req) => {
+    const provider = providerOf(req.params.provider);
+    await savePaymentSettings(provider, req.body, req.user!.email);
+    const body = req.body as { enabled?: boolean; secrets?: Record<string, string> };
+    // Which secrets changed is logged, never their values.
+    await audit(req, "payments.update", "payment_provider", provider, {
+      enabled: body.enabled,
+      secretsChanged: Object.keys(body.secrets ?? {}),
+    });
+    return { providers: await adminPaymentSettings() };
+  });
+
+  /** Checks the saved credentials against the gateway without charging anyone. */
+  app.post<{ Params: { provider: string } }>("/api/admin/payments/:provider/test", async (req) => {
+    const provider = providerOf(req.params.provider);
+    const saved = await savedPaymentSettings(provider);
+    if (saved.provider === "stripe") {
+      if (!saved.secretKey) throw badRequest("Save a Stripe secret key first.");
+      try {
+        const stripe = stripeFor(saved.secretKey);
+        if (!saved.priceId) {
+          await stripe.balance.retrieve();
+          return { ok: true, message: "Stripe accepted the secret key. Add the Pro price ID next." };
+        }
+        const price = await stripe.prices.retrieve(saved.priceId);
+        const amount = price.unit_amount != null ? (price.unit_amount / 100).toFixed(2) : "?";
+        const every = price.recurring ? `every ${price.recurring.interval_count > 1 ? `${price.recurring.interval_count} ` : ""}${price.recurring.interval}` : "one-off";
+        return {
+          ok: true,
+          message: `Stripe ${saved.secretKey.includes("_test_") ? "test mode" : "live mode"}: Pro is ${amount} ${price.currency.toUpperCase()} ${every}.${price.recurring ? "" : " Subscriptions need a recurring price."}`,
+        };
+      } catch (err) {
+        throw new AppError(400, "payment_test_failed", `Stripe said: ${(err as Error).message}`);
+      }
+    }
+    return testSslCommerz({ ...saved, priceBdt: saved.priceBdt || 10 });
   });
 
   app.get("/api/admin/actions", async () => ({

@@ -401,6 +401,9 @@ export type Billing = {
   limits: Limits;
   usage: Usage;
   stripeEnabled: boolean;
+  /** Set when SSLCommerz is on: the Pro price in BDT and how many days one payment buys. */
+  sslcommerz: { priceBdt: number; days: number } | null;
+  billingProvider: "stripe" | "sslcommerz" | null;
   devMode: boolean;
   hasBillingAccount: boolean;
   user: Me["user"];
@@ -425,3 +428,17 @@ export type EmailFinderResult = {
   searchedAt: string | null;
   canSearch: boolean;
 };
+
+export type PaymentProviderId = "stripe" | "sslcommerz";
+export type PaymentProviderSettings = {
+  provider: PaymentProviderId;
+  enabled: boolean;
+  options: Record<string, string | number | boolean>;
+  /** The last characters of each saved secret, or null when it isn't saved. */
+  secrets: Record<string, string | null>;
+  ready: boolean;
+  source: "database" | "env" | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+};
+export type AdminPayments = { providers: PaymentProviderSettings[]; urls: { stripeWebhook: string; sslcommerzIpn: string } };

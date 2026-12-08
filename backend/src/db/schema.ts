@@ -72,6 +72,8 @@ export const users = pgTable("users", {
   stripeCustomerId: text("stripe_customer_id").unique(),
   stripeSubscriptionId: text("stripe_subscription_id"),
   planRenewsAt: timestamp("plan_renews_at", { withTimezone: true }),
+  /** How the user pays for Pro. SSLCommerz payments are one-off, so their Pro ends at planRenewsAt unless they pay again. */
+  billingProvider: text("billing_provider").$type<"stripe" | "sslcommerz">(),
   /** Which saved AI key to use when the user has more than one. */
   aiProvider: keyProviderEnum("ai_provider"),
   /** Secret part of the user's personal address for forwarded Facebook group emails. */
@@ -653,4 +655,41 @@ export const adminActions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("admin_actions_created_idx").on(t.createdAt)],
+);
+
+/**
+ * How each payment gateway is set up, edited by admins on the Payments tab. Keys and passwords are encrypted together
+ * in `secrets`; `options` holds what isn't secret (price ID, BDT price, sandbox or live).
+ */
+export const paymentSettings = pgTable("payment_settings", {
+  provider: text("provider").$type<"stripe" | "sslcommerz">().primaryKey(),
+  enabled: boolean("enabled").notNull().default(false),
+  options: jsonb("options").$type<Record<string, unknown>>().notNull().default({}),
+  secrets: text("secrets"),
+  updatedBy: text("updated_by"),
+  ...timestamps,
+});
+
+/** One-off payments (SSLCommerz). Stripe subscriptions are tracked on the user from Stripe's webhooks instead. */
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").$type<"sslcommerz">().notNull(),
+    /** Our id for the payment, sent to the gateway and echoed back on every callback. */
+    tranId: text("tran_id").notNull().unique(),
+    amount: text("amount").notNull(),
+    currency: text("currency").notNull(),
+    status: text("status").$type<"pending" | "paid" | "failed" | "cancelled">().notNull().default("pending"),
+    /** The gateway's validation id and how the customer paid (bKash, card...), once paid. */
+    valId: text("val_id"),
+    method: text("method"),
+    days: integer("days").notNull().default(30),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index("payments_user_idx").on(t.userId, t.createdAt)],
 );
