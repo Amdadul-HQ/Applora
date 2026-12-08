@@ -1,38 +1,34 @@
 "use client";
 
+import clsx from "clsx";
 import {
-  ArrowRight,
+  ArrowUpRight,
   BellRing,
   BriefcaseBusiness,
   CalendarClock,
-  CheckCircle2,
-  Circle,
+  CheckSquare2,
   FileText,
   Inbox,
   MailOpen,
   Plug,
   Send,
   Sparkles,
+  Square,
   Target,
 } from "lucide-react";
 import Link from "next/link";
 import useSWR from "swr";
-import { JobCard } from "@/components/JobCard";
-import { Badge, Button, Card, Empty, LoadError, PageHeader, Skeleton } from "@/components/kit";
+import { DeliveryPill, STAGE_STYLE, StagePill } from "@/components/applications/StagePill";
+import { Button, Empty, LoadError, Skeleton } from "@/components/kit";
 import { fetcher } from "@/lib/api";
-import {
-  DELIVERY_LABEL,
-  DELIVERY_TONE,
-  followUpInfo,
-  formatDateTime,
-  INTERVIEW_KIND_LABEL,
-  OPEN_STAGES,
-  STAGE_LABEL,
-  STAGE_TONE,
-  timeAgo,
-} from "@/lib/format";
+import { followUpInfo, formatDateTime, INTERVIEW_KIND_LABEL, OPEN_STAGES, scoreTone, STAGE_LABEL, timeAgo } from "@/lib/format";
 import { useMe } from "@/lib/hooks";
-import type { Connections, Dashboard } from "@/lib/types";
+import type { Connections, Dashboard, JobRow } from "@/lib/types";
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "a, b and c" */
+const joinList = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
 export default function DashboardPage() {
   const { data: me } = useMe();
@@ -47,225 +43,379 @@ export default function DashboardPage() {
   ];
   const setupDone = steps.every((s) => s.done);
 
-  const stats = data
+  const drafts = data?.applications.draft ?? 0;
+  const dueFollowUps = data?.followUps.filter((f) => followUpInfo(f.followUpAt)?.due) ?? [];
+  const inProgress = data ? OPEN_STAGES.reduce((n, st) => n + (data.pipeline[st] ?? 0), 0) : 0;
+  const needs = data
     ? [
-        { label: "New matches", value: data.jobs.fresh, icon: BriefcaseBusiness, href: "/jobs?status=new" },
-        { label: "Strong matches", value: data.jobs.strong, icon: Sparkles, href: "/jobs?minScore=75" },
-        { label: "Drafts to approve", value: data.applications.draft ?? 0, icon: Inbox, href: "/applications?view=outbox" },
-        {
-          label: "Applications in progress",
-          value: OPEN_STAGES.reduce((n, st) => n + (data.pipeline[st] ?? 0), 0),
-          icon: Send,
-          href: "/applications",
-        },
-      ]
+        data.newReplies.length && plural(data.newReplies.length, "new reply", "new replies"),
+        data.upcomingInterviews.length && plural(data.upcomingInterviews.length, "interview") + " coming up",
+        dueFollowUps.length && plural(dueFollowUps.length, "follow-up") + " due",
+        drafts && plural(drafts, "draft") + " to approve",
+      ].filter((p): p is string => Boolean(p))
     : [];
 
   return (
     <div>
-      <PageHeader
-        title={`Good to see you, ${first}`}
-        description="Here's what Applora found for your roles and where your applications stand."
-      />
+      <header className="mb-6">
+        <p className="mb-1 text-[13px] text-muted-foreground" suppressHydrationWarning>
+          {new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+        </p>
+        <h1 className="font-display text-[40px] leading-[1.05] tracking-tight text-ink">
+          {first ? `Good to see you, ${first}` : "Welcome back"}
+        </h1>
+        {data && (
+          <p className="mt-2 text-[15px] text-ink-2">
+            {needs.length ? `You have ${joinList(needs)}.` : "Nothing needs you right now."}
+            {data.jobs.fresh > 0 && <> {plural(data.jobs.fresh, "new match", "new matches")} are waiting in Jobs.</>}
+          </p>
+        )}
+      </header>
+
+      {/* Page properties, the way Notion lists them under a title: label on the left, value on the right. */}
+      <dl className="mb-8 grid max-w-2xl gap-x-10 sm:grid-cols-2">
+        {[
+          { label: "New matches", value: data?.jobs.fresh, href: "/jobs?status=new", icon: BriefcaseBusiness },
+          { label: "Strong matches", value: data?.jobs.strong, href: "/jobs?minScore=75", icon: Sparkles },
+          { label: "Drafts to approve", value: data ? drafts : undefined, href: "/applications?view=outbox", icon: Inbox },
+          { label: "In progress", value: data ? inProgress : undefined, href: "/applications", icon: Send },
+        ].map((p) => (
+          <Link
+            key={p.label}
+            href={p.href}
+            className="group -mx-2 flex h-9 items-center gap-2 rounded-md px-2 text-[14px] hover:bg-black/[0.04]"
+          >
+            <dt className="flex w-40 items-center gap-2 text-muted-foreground">
+              <p.icon className="size-4 text-faint" /> {p.label}
+            </dt>
+            <dd className="flex-1 font-medium text-ink tabular-nums">
+              {p.value ?? <span className="inline-block h-3 w-6 animate-pulse rounded bg-line" />}
+            </dd>
+            <ArrowUpRight className="size-3.5 text-faint opacity-0 group-hover:opacity-100" />
+          </Link>
+        ))}
+      </dl>
 
       {!setupDone && conn && (
-        <Card className="mb-6 p-5">
-          <h2 className="mb-3 text-[15px] font-semibold">Finish setting up</h2>
-          <div className="grid gap-2 sm:grid-cols-3">
+        <div className="mb-8 rounded-lg bg-[#f1efe9] p-4">
+          <p className="mb-2 text-[14px] font-medium text-ink">Finish setting up so Applora can search and apply for you</p>
+          <ul>
             {steps.map((s) => (
-              <Link
-                key={s.label}
-                href={s.href}
-                className="flex items-center gap-3 rounded-lg border border-line px-3 py-3 text-sm hover:bg-paper"
-              >
-                {s.done ? <CheckCircle2 className="size-5 text-good" /> : <Circle className="size-5 text-line-strong" />}
-                <span className={s.done ? "text-muted-foreground line-through" : "font-medium text-ink"}>{s.label}</span>
-              </Link>
+              <li key={s.label}>
+                <Link href={s.href} className="-mx-1.5 flex h-8 items-center gap-2 rounded-md px-1.5 text-[14px] hover:bg-black/[0.04]">
+                  {s.done ? <CheckSquare2 className="size-4 text-good" /> : <Square className="size-4 text-faint" />}
+                  <span className={s.done ? "text-muted-foreground line-through" : "text-ink"}>{s.label}</span>
+                </Link>
+              </li>
             ))}
-          </div>
-        </Card>
+          </ul>
+        </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {data
-          ? stats.map((s) => (
-              <Link key={s.label} href={s.href}>
-                <Card className="p-4 transition-shadow hover:shadow-md">
-                  <s.icon className="mb-3 size-5 text-signal" />
-                  <div className="font-display text-[38px] leading-none">{s.value}</div>
-                  <div className="mt-1.5 text-[13px] text-muted-foreground">{s.label}</div>
-                </Card>
-              </Link>
-            ))
-          : [0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-[120px]" />)}
-      </div>
+      {!data && error ? (
+        <LoadError error={error} onRetry={() => mutate()} />
+      ) : (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="min-w-0 space-y-10">
+            <Section title="Needs you">
+              {!data ? (
+                <Skeleton className="h-28" />
+              ) : (
+                <ul>
+                  {data.newReplies.map((r) => (
+                    <TodoRow
+                      key={r.id}
+                      href={`/applications/${r.applicationId}`}
+                      icon={<MailOpen className="size-4 text-signal" />}
+                      title={
+                        r.kind === "bounce"
+                          ? `Email to ${r.job.company} bounced`
+                          : `${r.fromName || r.fromEmail} replied about ${r.job.company}`
+                      }
+                      meta={r.kind === "auto_reply" ? `Automatic reply, ${timeAgo(r.receivedAt)}` : timeAgo(r.receivedAt)}
+                      strong
+                    />
+                  ))}
+                  {data.upcomingInterviews.map((i) => (
+                    <TodoRow
+                      key={i.id}
+                      href={`/applications/${i.applicationId}`}
+                      icon={<CalendarClock className="size-4 text-[#d9822b]" />}
+                      title={`Interview at ${i.job.company}`}
+                      meta={`${formatDateTime(i.startsAt)}, ${INTERVIEW_KIND_LABEL[i.kind].toLowerCase()}`}
+                    />
+                  ))}
+                  {data.followUps.map((f) => {
+                    const info = followUpInfo(f.followUpAt);
+                    return (
+                      <TodoRow
+                        key={f.id}
+                        href={`/applications/${f.id}`}
+                        icon={
+                          <BellRing
+                            className={clsx("size-4", info?.tone === "bad" ? "text-bad" : info?.due ? "text-warn" : "text-faint")}
+                          />
+                        }
+                        title={`Follow up with ${f.job.company}`}
+                        meta={info?.label.replace(/^Follow up:? ?/i, "").replace(/^./, (c) => c.toUpperCase()) ?? ""}
+                        metaTone={info?.tone === "bad" ? "bad" : info?.due ? "warn" : undefined}
+                      />
+                    );
+                  })}
+                  {drafts > 0 && (
+                    <TodoRow
+                      href="/applications?view=outbox"
+                      icon={<Inbox className="size-4 text-faint" />}
+                      title={`${plural(drafts, "draft")} waiting for your approval`}
+                      meta="Outbox"
+                    />
+                  )}
+                  {needs.length === 0 && data.followUps.length === 0 && (
+                    <li className="py-2 text-[14px] text-muted-foreground">
+                      You&apos;re all caught up. New replies, interviews and follow-ups show up here.
+                    </li>
+                  )}
+                </ul>
+              )}
+            </Section>
 
-      {data && Object.keys(data.pipeline).length > 0 && (
-        <Link href="/applications" className="mt-3 block">
-          <Card className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3.5 text-sm transition-shadow hover:shadow-md">
-            <span className="font-semibold text-ink">Pipeline</span>
-            {OPEN_STAGES.map((st) => (
-              <span key={st} className="text-muted-foreground">
-                {STAGE_LABEL[st]} <span className="font-semibold text-ink">{data.pipeline[st] ?? 0}</span>
-              </span>
-            ))}
-            {data.responseRate !== null && (
-              <span className="ml-auto text-muted-foreground">
-                Heard back from <span className="font-semibold text-ink">{data.responseRate}%</span>
-              </span>
-            )}
-          </Card>
-        </Link>
-      )}
+            <Section
+              title="Pipeline"
+              action={
+                data?.responseRate != null ? (
+                  <span className="text-[13px] text-muted-foreground">
+                    Heard back from <span className="font-medium text-ink">{data.responseRate}%</span>
+                  </span>
+                ) : undefined
+              }
+            >
+              {!data ? <Skeleton className="h-16" /> : <Pipeline pipeline={data.pipeline} />}
+            </Section>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_340px]">
-        <section>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold">Top new matches</h2>
-            <Link href="/jobs" className="inline-flex items-center gap-1 text-sm text-signal-dark hover:underline">
-              All jobs <ArrowRight className="size-3.5" />
-            </Link>
-          </div>
-          <div className="space-y-3">
-            {!data && error ? (
-              <LoadError error={error} onRetry={() => mutate()} />
-            ) : !data ? (
-              [0, 1, 2].map((i) => <Skeleton key={i} className="h-28" />)
-            ) : data.topJobs.length ? (
-              data.topJobs.map((j) => <JobCard key={j.id} row={j} />)
-            ) : (
-              <Empty
-                icon={<BriefcaseBusiness className="size-5" />}
-                title="No new matches yet"
-                description="Add a role and run a search, or import a hiring post you found on social media."
-                action={
-                  <Link href="/roles">
-                    <Button variant="primary">Add a role</Button>
-                  </Link>
-                }
-              />
-            )}
-          </div>
-        </section>
-
-        <aside className="space-y-6">
-          {data && data.newReplies.length > 0 && (
-            <Card className="border-signal/40 p-5">
-              <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold">
-                <MailOpen className="size-4 text-signal" /> New replies
-              </h2>
-              <ul className="space-y-3">
-                {data.newReplies.map((r) => (
-                  <li key={r.id}>
-                    <Link href={`/applications/${r.applicationId}`} className="group block">
-                      <span className="block truncate text-sm font-medium group-hover:underline">
-                        {r.kind === "bounce" ? `Email to ${r.job.company} bounced` : `${r.fromName || r.fromEmail} at ${r.job.company}`}
-                      </span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {r.kind === "auto_reply" ? "Automatic reply · " : ""}
-                        {r.subject || r.job.title} · {timeAgo(r.receivedAt)}
-                      </span>
+            <Section title="Top new matches" action={<SectionLink href="/jobs">All jobs</SectionLink>}>
+              {!data ? (
+                <Skeleton className="h-48" />
+              ) : data.topJobs.length ? (
+                <MatchesTable rows={data.topJobs} />
+              ) : (
+                <Empty
+                  icon={<BriefcaseBusiness className="size-5" />}
+                  title="No new matches yet"
+                  description="Add a role and run a search, or import a hiring post you found on social media."
+                  action={
+                    <Link href="/roles">
+                      <Button variant="primary">Add a role</Button>
                     </Link>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
+                  }
+                />
+              )}
+            </Section>
+          </div>
 
-          {data && (data.followUps.length > 0 || data.upcomingInterviews.length > 0) && (
-            <Card className="p-5">
-              <h2 className="mb-3 text-[15px] font-semibold">Coming up</h2>
-              <ul className="space-y-3">
-                {data.upcomingInterviews.map((i) => (
-                  <li key={i.id}>
-                    <Link href={`/applications/${i.applicationId}`} className="group flex gap-3">
-                      <CalendarClock className="mt-0.5 size-4 shrink-0 text-signal" />
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium group-hover:underline">Interview at {i.job.company}</span>
-                        <span className="block text-xs text-muted-foreground">
-                          {formatDateTime(i.startsAt)} · {INTERVIEW_KIND_LABEL[i.kind]}
-                        </span>
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-                {data.followUps.map((f) => {
-                  const info = followUpInfo(f.followUpAt);
-                  return (
-                    <li key={f.id}>
-                      <Link href={`/applications/${f.id}`} className="group flex gap-3">
-                        <BellRing className={`mt-0.5 size-4 shrink-0 ${info?.due ? "text-warn" : "text-muted-foreground"}`} />
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium group-hover:underline">Follow up with {f.job.company}</span>
-                          <span className="block text-xs text-muted-foreground">
-                            {f.job.title} · {info?.label.replace(/^Follow up:? ?/i, "") || "today"}
+          <aside className="space-y-10">
+            <Section title="Recent applications" action={<SectionLink href="/applications">Open</SectionLink>}>
+              {!data ? (
+                <Skeleton className="h-40" />
+              ) : data.recentApplications.length ? (
+                <ul>
+                  {data.recentApplications.map((a) => (
+                    <li key={a.id}>
+                      <Link
+                        href={a.stage ? `/applications/${a.id}` : "/applications?view=outbox"}
+                        className="-mx-2 flex items-start gap-3 rounded-md px-2 py-2 hover:bg-black/[0.04]"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14px] font-medium text-ink">{a.job.company}</span>
+                          <span className="block truncate text-[12.5px] text-muted-foreground">
+                            {a.job.title}
+                            {a.origin === "auto" ? ", by auto-apply" : ""}
                           </span>
+                        </span>
+                        {a.stage ? <StagePill stage={a.stage} /> : <DeliveryPill status={a.status} />}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[14px] text-muted-foreground">Nothing sent yet.</p>
+              )}
+            </Section>
+
+            <Section title="Your roles" action={<SectionLink href="/roles">Manage</SectionLink>}>
+              {!data ? (
+                <Skeleton className="h-20" />
+              ) : data.roles.length ? (
+                <ul>
+                  {data.roles.map((r) => (
+                    <li key={r.id}>
+                      <Link
+                        href={`/jobs?roleId=${r.id}`}
+                        className="-mx-2 flex h-9 items-center justify-between gap-3 rounded-md px-2 text-[14px] hover:bg-black/[0.04]"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className={clsx("size-1.5 flex-none rounded-full", r.active ? "bg-good" : "bg-line-strong")} aria-hidden />
+                          <span className={clsx("truncate", r.active ? "text-ink" : "text-muted-foreground")}>{r.title}</span>
+                        </span>
+                        <span className="flex-none text-[12.5px] text-faint">
+                          {!r.active ? "Paused" : r.lastSearchedAt ? `Searched ${timeAgo(r.lastSearchedAt)}` : "Not searched yet"}
                         </span>
                       </Link>
                     </li>
-                  );
-                })}
-              </ul>
-            </Card>
-          )}
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[14px] text-muted-foreground">No roles yet.</p>
+              )}
+            </Section>
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+}
 
-          <Card className="p-5">
-            <h2 className="mb-3 text-[15px] font-semibold">Recent applications</h2>
-            {!data && error ? (
-              <p className="text-sm text-muted-foreground">Couldn't load.</p>
-            ) : !data ? (
-              <Skeleton className="h-32" />
-            ) : data.recentApplications.length ? (
-              <ul className="divide-y divide-line">
-                {data.recentApplications.map((a) => (
-                  <li key={a.id}>
-                    <Link href={a.stage ? `/applications/${a.id}` : "/applications?view=outbox"} className="block py-2.5 hover:bg-paper/60">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-medium">{a.job.company}</span>
-                        {a.stage ? (
-                          <Badge tone={STAGE_TONE[a.stage]}>{STAGE_LABEL[a.stage]}</Badge>
-                        ) : (
-                          <Badge tone={DELIVERY_TONE[a.status]}>{DELIVERY_LABEL[a.status]}</Badge>
-                        )}
-                      </div>
-                      <div className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {a.job.title} · {timeAgo(a.sentAt ?? a.updatedAt)}
-                        {a.origin === "auto" ? " · auto" : ""}
-                      </div>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">Nothing sent yet.</p>
-            )}
-            <Link href="/applications" className="mt-3 inline-flex items-center gap-1 text-sm text-signal-dark hover:underline">
-              Open applications <ArrowRight className="size-3.5" />
-            </Link>
-          </Card>
-
-          <Card className="p-5">
-            <h2 className="mb-3 text-[15px] font-semibold">Your roles</h2>
-            {data?.roles.length ? (
-              <ul className="space-y-2.5">
-                {data.roles.map((r) => (
-                  <li key={r.id} className="flex items-center justify-between gap-2 text-sm">
-                    <span className="truncate font-medium">{r.title}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {r.lastSearchedAt ? `searched ${timeAgo(r.lastSearchedAt)}` : "not searched yet"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">No roles yet.</p>
-            )}
-            <Link href="/roles" className="mt-3 inline-flex items-center gap-1 text-sm text-signal-dark hover:underline">
-              Manage roles <ArrowRight className="size-3.5" />
-            </Link>
-          </Card>
-        </aside>
+function Section({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section>
+      <div className="mb-2 flex items-baseline justify-between gap-3 border-b border-line pb-2">
+        <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+        {action}
       </div>
+      {children}
+    </section>
+  );
+}
+
+function SectionLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Link href={href} className="text-[13px] text-muted-foreground hover:text-ink">
+      {children}
+    </Link>
+  );
+}
+
+function TodoRow({
+  href,
+  icon,
+  title,
+  meta,
+  metaTone,
+  strong,
+}: {
+  href: string;
+  icon: React.ReactNode;
+  title: string;
+  meta: string;
+  metaTone?: "bad" | "warn";
+  strong?: boolean;
+}) {
+  return (
+    <li>
+      <Link
+        href={href}
+        className="-mx-2 flex min-h-10 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md px-2 py-1.5 hover:bg-black/[0.04]"
+      >
+        <span className="flex-none">{icon}</span>
+        <span className={clsx("min-w-0 flex-1 truncate text-[14px]", strong ? "font-medium text-ink" : "text-ink")}>{title}</span>
+        <span
+          className={clsx(
+            "basis-full pl-7 text-[13px] sm:basis-auto sm:flex-none sm:pl-0",
+            metaTone === "bad" ? "font-medium text-bad" : metaTone === "warn" ? "font-medium text-warn" : "text-muted-foreground",
+          )}
+        >
+          {meta}
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+/** Open applications by stage: one bar split in the board's colors, then each stage with its count. */
+function Pipeline({ pipeline }: { pipeline: Dashboard["pipeline"] }) {
+  const total = OPEN_STAGES.reduce((n, s) => n + (pipeline[s] ?? 0), 0);
+  return (
+    <div className="pt-2">
+      <div
+        className="flex h-2.5 overflow-hidden rounded-full bg-[#efede8]"
+        role="img"
+        aria-label={OPEN_STAGES.map((s) => `${STAGE_LABEL[s]} ${pipeline[s] ?? 0}`).join(", ")}
+      >
+        {total > 0 &&
+          OPEN_STAGES.filter((s) => (pipeline[s] ?? 0) > 0).map((s) => (
+            <span
+              key={s}
+              className={clsx("h-full border-r-2 border-card last:border-r-0", STAGE_STYLE[s].dot.split(" ")[0])}
+              style={{ width: `${((pipeline[s] ?? 0) / total) * 100}%` }}
+            />
+          ))}
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
+        {OPEN_STAGES.map((s) => (
+          <Link key={s} href="/applications" className="inline-flex items-center gap-2 rounded-md hover:opacity-80">
+            <StagePill stage={s} />
+            <span className="text-[14px] font-medium text-ink tabular-nums">{pipeline[s] ?? 0}</span>
+          </Link>
+        ))}
+        {total === 0 && <span className="text-[13px] text-muted-foreground">No open applications yet.</span>}
+      </div>
+    </div>
+  );
+}
+
+/** The best new jobs as a compact table, like a Notion database view, instead of full job cards. */
+function MatchesTable({ rows }: { rows: JobRow[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[600px] border-collapse text-left text-[14px]">
+        <thead>
+          <tr className="text-[12.5px] text-muted-foreground">
+            <th className="h-8 w-14 pr-2 font-normal">Match</th>
+            <th className="h-8 px-2 font-normal">Role</th>
+            <th className="h-8 w-[22%] px-2 font-normal">Company</th>
+            <th className="h-8 w-[14%] px-2 font-normal">Location</th>
+            <th className="h-8 w-[24%] pl-2 font-normal">Pay</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const tone = scoreTone(r.matchScore);
+            return (
+              <tr key={r.id} className="group border-t border-line/70">
+                <td className="py-2 pr-2">
+                  <span
+                    className={clsx(
+                      "inline-flex h-[22px] min-w-8 items-center justify-center rounded-[5px] px-1.5 text-[12.5px] font-semibold tabular-nums",
+                      tone.bg,
+                      tone.text,
+                    )}
+                  >
+                    {r.matchScore}
+                  </span>
+                </td>
+                <td className="max-w-0 px-2 py-2">
+                  <Link
+                    href={`/jobs/${r.id}`}
+                    className="block truncate font-medium text-ink group-hover:underline focus-visible:outline-2 focus-visible:outline-signal"
+                  >
+                    {r.job.title}
+                  </Link>
+                </td>
+                <td className="max-w-0 px-2 py-2">
+                  <span className="block truncate text-ink-2">{r.job.company}</span>
+                </td>
+                <td className="max-w-0 px-2 py-2">
+                  <span className="block truncate text-muted-foreground">{r.job.remote ? "Remote" : (r.job.location ?? "—")}</span>
+                </td>
+                <td className="max-w-0 py-2 pl-2">
+                  <span className="block truncate text-muted-foreground">
+                    {r.job.salary ? `${r.job.salary}${r.job.salaryEstimated ? " (est.)" : ""}` : "—"}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
