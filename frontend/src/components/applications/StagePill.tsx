@@ -1,6 +1,6 @@
 import clsx from "clsx";
-import { STAGE_LABEL } from "@/lib/format";
-import type { Stage } from "@/lib/types";
+import { DELIVERY_LABEL, STAGE_LABEL } from "@/lib/format";
+import type { ApplicationStatus, Stage } from "@/lib/types";
 
 /**
  * Soft, Notion-style colors per stage: a pill for the label and a faint tint for its board column. Hues follow how far
@@ -34,6 +34,25 @@ export function StagePill({ stage, label, className }: { stage: Stage; label?: s
     <span className={clsx("inline-flex h-[22px] items-center gap-1.5 rounded-[5px] px-2 text-[12.5px] leading-none font-medium whitespace-nowrap", s.pill, className)}>
       <span className={clsx("size-1.5 rounded-full", s.dot)} aria-hidden />
       {label ?? STAGE_LABEL[stage]}
+    </span>
+  );
+}
+
+/** Where an outgoing email is: the same soft pill as stages, so the outbox reads like the rest of Applications. */
+const DELIVERY_STYLE: Record<ApplicationStatus, { pill: string; dot: string }> = {
+  draft: { pill: "bg-[#ebe9e3] text-[#4a463e]", dot: "bg-[#9a958a]" },
+  queued: { pill: "bg-[#dfe9fa] text-[#22549b]", dot: "bg-[#4a7fd1]" },
+  sending: { pill: "bg-[#dfe9fa] text-[#22549b]", dot: "bg-[#4a7fd1] motion-safe:animate-pulse" },
+  sent: { pill: "bg-[#dcf0e4] text-[#1a6641]", dot: "bg-[#2f9a64]" },
+  failed: { pill: "bg-[#f8e0dd] text-[#a3332a]", dot: "bg-[#d4544a]" },
+};
+
+export function DeliveryPill({ status, className }: { status: ApplicationStatus; className?: string }) {
+  const s = DELIVERY_STYLE[status];
+  return (
+    <span className={clsx("inline-flex h-[22px] items-center gap-1.5 rounded-[5px] px-2 text-[12.5px] leading-none font-medium whitespace-nowrap", s.pill, className)}>
+      <span className={clsx("size-1.5 rounded-full", s.dot)} aria-hidden />
+      {DELIVERY_LABEL[status]}
     </span>
   );
 }
