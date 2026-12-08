@@ -73,7 +73,7 @@ export default function DashboardPage() {
       </header>
 
       {/* Page properties, the way Notion lists them under a title: label on the left, value on the right. */}
-      <dl className="mb-8 grid max-w-2xl gap-x-10 sm:grid-cols-2">
+      <dl className="mb-8 grid max-w-2xl grid-cols-1 gap-x-10 sm:grid-cols-2">
         {[
           { label: "New matches", value: data?.jobs.fresh, href: "/jobs?status=new", icon: BriefcaseBusiness },
           { label: "Strong matches", value: data?.jobs.strong, href: "/jobs?minScore=75", icon: Sparkles },

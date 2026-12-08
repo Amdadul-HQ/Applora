@@ -121,10 +121,17 @@ describe("job-search CRM", () => {
       contacts: number;
       furthestStage: string;
     }[];
-    expect(companies.find((c) => c.key === "canvas")).toMatchObject({ contacts: 1, furthestStage: "interviewing" });
+    const canvas = companies.find((c) => c.key === "canvas");
+    expect(canvas).toMatchObject({ contacts: 1, furthestStage: "interviewing", people: ["Rina Akter"], applications: 1, drafts: 0 });
+    // The list carries what the Companies table shows: best match, where, and the newest activity.
+    expect(canvas).toHaveProperty("bestMatch");
+    expect(canvas).toHaveProperty("locations");
+    expect(canvas).toHaveProperty("lastActivity");
     const page = (await call(cookie, "GET", "/api/companies/canvas")).json();
     expect(page.contacts[0].name).toBe("Rina Akter");
     expect(page.jobs[0].application.stage).toBe("interviewing");
+    expect(page.jobs[0]).toHaveProperty("salary");
+    expect(page.lastActivity).toBeTruthy();
   });
 
   it("records applications made on a company's site, and ones for jobs found elsewhere", async () => {

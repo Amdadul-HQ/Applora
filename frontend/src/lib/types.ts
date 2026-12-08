@@ -252,25 +252,46 @@ export type MailReply = {
   readAt: string | null;
 };
 
+export type ResearchRecommendation = "strong_apply" | "apply" | "consider" | "avoid";
+
 export type CompanySummary = {
   key: string;
   name: string;
+  /** The company's website, when a posting links to it or lists a company address. */
+  domain: string | null;
   jobs: number;
+  /** Jobs still marked new. */
+  newJobs: number;
+  bestMatch: number;
   applications: number;
+  /** Unsent drafts or failed sends. */
+  drafts: number;
   contacts: number;
+  /** Up to three saved contacts' names. */
+  people: string[];
   furthestStage: Stage | null;
+  remote: boolean;
+  locations: string[];
+  research: { recommendation: ResearchRecommendation | null; createdAt: string } | null;
   lastActivity: string | null;
 };
 
 export type CompanyDetail = {
   key: string;
   name: string;
+  domain: string | null;
+  lastActivity: string | null;
   jobs: {
     userJobId: string;
     status: UserJobStatus;
     matchScore: number;
     title: string;
     location: string | null;
+    remote: boolean;
+    salary: string | null;
+    via: string | null;
+    source: JobSource;
+    postedAt: string | null;
     deadline: string | null;
     application: { id: string; status: ApplicationStatus; stage: Stage | null; method: "email" | "external"; sentAt: string | null } | null;
   }[];

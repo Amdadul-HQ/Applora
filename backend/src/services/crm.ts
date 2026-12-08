@@ -18,6 +18,8 @@ import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { isGenericCompany, normalizeCompany } from "../lib/text.js";
 import { sendSystemMail } from "./systemMail.js";
 import { fingerprintOf } from "./search/index.js";
+import { domainFromJob } from "./emailFinder.js";
+import { formatSalary } from "../lib/salary.js";
 
 export const STAGES = ["applied", "replied", "interviewing", "offer", "accepted", "rejected", "withdrawn"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -181,15 +183,53 @@ export function companyKey(name: string): string | null {
 }
 
 /** Companies the user has jobs, applications or contacts at, with counts and the furthest stage reached. */
+type ResearchPick = { recommendation: string | null; createdAt: Date };
+
+/** The latest finished research per company, for the list and the company page. */
+async function latestResearch(userId: string): Promise<Map<string, ResearchPick>> {
+  const rows = await db
+    .select({
+      key: companyResearch.companyKey,
+      recommendation: sql<string | null>`${companyResearch.report}->>'recommendation'`,
+      createdAt: companyResearch.createdAt,
+    })
+    .from(companyResearch)
+    .where(and(eq(companyResearch.userId, userId), eq(companyResearch.status, "ready")))
+    .orderBy(desc(companyResearch.createdAt));
+  const out = new Map<string, ResearchPick>();
+  for (const r of rows) if (!out.has(r.key)) out.set(r.key, { recommendation: r.recommendation, createdAt: r.createdAt });
+  return out;
+}
+
+/** The company's website, from an apply link or a company address in its postings. */
+function domainOf(applyUrls: string[], applyEmails: string[]): string | null {
+  for (const url of applyUrls) {
+    const d = domainFromJob({ applyUrl: url, url: null, description: "", applyEmail: null });
+    if (d) return d;
+  }
+  for (const email of applyEmails) {
+    const d = domainFromJob({ applyUrl: null, url: null, description: "", applyEmail: email });
+    if (d) return d;
+  }
+  return null;
+}
+
 export async function listCompanies(userId: string) {
   const rows = await db
     .select({
       company: jobs.company,
       jobs: sql<number>`count(distinct ${userJobs.id})::int`,
+      newJobs: sql<number>`count(distinct ${userJobs.id}) filter (where ${userJobs.status} = 'new')::int`,
+      bestMatch: sql<number>`coalesce(max(${userJobs.matchScore}), 0)::int`,
       applications: sql<number>`count(distinct ${applications.id}) filter (where ${applications.stage} is not null)::int`,
+      drafts: sql<number>`count(distinct ${applications.id}) filter (where ${applications.stage} is null)::int`,
       stages: sql<
         string[]
       >`coalesce(array_agg(distinct ${applications.stage}::text) filter (where ${applications.stage} is not null), '{}')`,
+      remote: sql<boolean>`coalesce(bool_or(${jobs.remote}), false)`,
+      locations: sql<string[]>`coalesce(array_agg(distinct ${jobs.location}) filter (where ${jobs.location} is not null and not ${jobs.remote}), '{}')`,
+      applyUrls: sql<string[]>`coalesce(array_agg(distinct ${jobs.applyUrl}) filter (where ${jobs.applyUrl} is not null), '{}')`,
+      applyEmails: sql<string[]>`coalesce(array_agg(distinct ${jobs.applyEmail}) filter (where ${jobs.applyEmail} is not null), '{}')`,
       lastActivity: sql<string>`max(greatest(${userJobs.updatedAt}, coalesce(${applications.updatedAt}, ${userJobs.updatedAt})))`,
     })
     .from(userJobs)
@@ -197,59 +237,101 @@ export async function listCompanies(userId: string) {
     .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
     .where(and(eq(userJobs.userId, userId), sql`${userJobs.status} <> 'hidden'`))
     .groupBy(jobs.company);
-  const contactCounts = await db
-    .select({ key: contacts.companyKey, name: sql<string>`max(${contacts.companyName})`, n: sql<number>`count(*)::int` })
+  const contactRows = await db
+    .select({
+      key: contacts.companyKey,
+      name: sql<string>`max(${contacts.companyName})`,
+      n: sql<number>`count(*)::int`,
+      people: sql<string[]>`array_agg(${contacts.name} order by ${contacts.name})`,
+    })
     .from(contacts)
     .where(eq(contacts.userId, userId))
     .groupBy(contacts.companyKey);
+  const research = await latestResearch(userId);
+
+  type Acc = {
+    key: string;
+    name: string;
+    jobs: number;
+    newJobs: number;
+    bestMatch: number;
+    applications: number;
+    drafts: number;
+    contacts: number;
+    people: string[];
+    stages: Set<string>;
+    remote: boolean;
+    locations: Set<string>;
+    applyUrls: string[];
+    applyEmails: string[];
+    lastActivity: string | null;
+  };
+  const blank = (key: string, name: string): Acc => ({
+    key,
+    name,
+    jobs: 0,
+    newJobs: 0,
+    bestMatch: 0,
+    applications: 0,
+    drafts: 0,
+    contacts: 0,
+    people: [],
+    stages: new Set(),
+    remote: false,
+    locations: new Set(),
+    applyUrls: [],
+    applyEmails: [],
+    lastActivity: null,
+  });
 
   // Different spellings of one company ("Acme Ltd", "ACME") are merged by key.
-  const byKey = new Map<
-    string,
-    { key: string; name: string; jobs: number; applications: number; contacts: number; stages: Set<string>; lastActivity: string | null }
-  >();
+  const byKey = new Map<string, Acc>();
   for (const r of rows) {
     const key = companyKey(r.company);
     if (!key) continue;
-    const cur = byKey.get(key) ?? {
-      key,
-      name: r.company,
-      jobs: 0,
-      applications: 0,
-      contacts: 0,
-      stages: new Set<string>(),
-      lastActivity: null,
-    };
+    const cur = byKey.get(key) ?? blank(key, r.company);
     cur.jobs += r.jobs;
+    cur.newJobs += r.newJobs;
+    cur.bestMatch = Math.max(cur.bestMatch, r.bestMatch);
     cur.applications += r.applications;
+    cur.drafts += r.drafts;
+    cur.remote ||= r.remote;
     for (const s of r.stages) cur.stages.add(s);
+    for (const l of r.locations) cur.locations.add(l);
+    cur.applyUrls.push(...r.applyUrls);
+    cur.applyEmails.push(...r.applyEmails);
     if (!cur.lastActivity || (r.lastActivity && r.lastActivity > cur.lastActivity)) cur.lastActivity = r.lastActivity;
     byKey.set(key, cur);
   }
-  for (const c of contactCounts) {
-    const cur = byKey.get(c.key) ?? {
-      key: c.key,
-      name: c.name,
-      jobs: 0,
-      applications: 0,
-      contacts: 0,
-      stages: new Set<string>(),
-      lastActivity: null,
-    };
+  for (const c of contactRows) {
+    const cur = byKey.get(c.key) ?? blank(c.key, c.name);
     cur.contacts = c.n;
+    cur.people = c.people.slice(0, 3);
     byKey.set(c.key, cur);
   }
   const furthest = (stages: Set<string>) => [...STAGES].reverse().find((s) => stages.has(s)) ?? null;
   return [...byKey.values()]
-    .map((c) => ({
-      key: c.key,
-      name: c.name,
-      jobs: c.jobs,
-      applications: c.applications,
-      contacts: c.contacts,
-      furthestStage: furthest(c.stages),
-      lastActivity: c.lastActivity,
-    }))
+    .map((c) => {
+      const r = research.get(c.key);
+      return {
+        key: c.key,
+        name: c.name,
+        domain: domainOf(c.applyUrls, c.applyEmails),
+        jobs: c.jobs,
+        newJobs: c.newJobs,
+        bestMatch: c.bestMatch,
+        applications: c.applications,
+        drafts: c.drafts,
+        contacts: c.contacts,
+        people: c.people,
+        furthestStage: furthest(c.stages),
+        remote: c.remote,
+        // City names only, most specific first: "Dhaka" from "Dhaka, Bangladesh".
+        locations: [...new Set([...c.locations].map((l) => (l.split(/[,(|]/)[0] ?? l).trim()).filter(Boolean))].slice(0, 3),
+        research: r ? { recommendation: r.recommendation, createdAt: r.createdAt } : null,
+        lastActivity: c.lastActivity,
+      };
+    })
     .sort((a, b) => b.applications - a.applications || (b.lastActivity ?? "").localeCompare(a.lastActivity ?? ""));
 }
 
@@ -274,15 +356,28 @@ export async function companyDetail(userId: string, key: string) {
     .where(and(eq(companyResearch.userId, userId), eq(companyResearch.companyKey, key), eq(companyResearch.status, "ready")))
     .orderBy(desc(companyResearch.createdAt))
     .limit(1);
+  const activity = here
+    .flatMap((r) => [r.uj.updatedAt, r.app?.updatedAt].filter((d): d is Date => Boolean(d)))
+    .sort((a, b) => b.getTime() - a.getTime())[0];
   return {
     key,
     name: here[0]?.job.company ?? people[0]!.companyName,
+    domain: domainOf(
+      here.map((r) => r.job.applyUrl).filter((u): u is string => Boolean(u)),
+      here.map((r) => r.job.applyEmail).filter((e): e is string => Boolean(e)),
+    ),
+    lastActivity: activity ?? null,
     jobs: here.map((r) => ({
       userJobId: r.uj.id,
       status: r.uj.status,
       matchScore: r.uj.matchScore,
       title: r.job.title,
       location: r.job.location,
+      remote: r.job.remote,
+      salary: formatSalary(r.job.salaryMin, r.job.salaryMax, r.job.salaryCurrency, r.job.salaryPeriod) ?? r.job.salaryText,
+      via: r.job.via,
+      source: r.job.source,
+      postedAt: r.job.postedAt,
       deadline: r.job.deadline,
       application: r.app ? { id: r.app.id, status: r.app.status, stage: r.app.stage, method: r.app.method, sentAt: r.app.sentAt } : null,
     })),
